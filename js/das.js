@@ -55,11 +55,18 @@
   //  - "ACOMPANHAMENTO DE SAÍDAS" (fonte "saidas", o relatório de vendas).
   // O valor lido é o "Valor Contábil" da linha "Total Geral". Nas saídas, as linhas de devolução
   // (acumulador com "DEV" no nome) NÃO entram no faturamento e são descontadas do Total Geral.
-  // O leitor de PDF entrega as colunas fora de ordem (o Valor Contábil vem logo depois do "Tipo",
-  // ex.: "Total Geral 0,00 0,00 23.000,00 0,00 ISS 23.000,00"), por isso o valor é o que vem depois
-  // do tipo do imposto. Cada relatório só é aceito se a soma dos acumuladores bater com o Total Geral;
+  // O leitor de PDF entrega cada linha na ordem: Base de Cálculo, Valor, Isentas, Outras, Tipo e
+  // Valor Contábil (ex.: "0,00 0,00 23.000,00 0,00 ISS 23.000,00"). O Tipo não existe quando não há
+  // imposto (ex.: locação: "0,00 0,00 0,00 0,00 900,00") e pode ter duas partes ("ISS Ret", "INSS-RET").
+  // Só a PRIMEIRA linha de cada acumulador (e do Total Geral) traz o Valor Contábil; as demais são
+  // impostos adicionais. Cada relatório só é aceito se a soma dos acumuladores bater com o Total Geral;
   // qualquer dúvida vira erro (Pendências) e nunca um valor chutado.
-  const TIPOS_IMPOSTO = "ICMS|ISSQN|ISS|IPI|PIS|COFINS|IRRF|CSLL|INSS|IRPJ";
+  const NUM = String.raw`\d{1,3}(?:\.\d{3})*,\d{2}`;
+  const LINHA_VALOR = new RegExp(String.raw`(?:\b` + NUM + String.raw`\s+){4}(?:[A-Z][A-Za-z./-]*\s+(?:(?:Ret|RET|ST)\s+)?)?(` + NUM + ")");
+  function valorContabil(trecho) {
+    const m = trecho.match(LINHA_VALOR);
+    return m ? parseMoney(m[1]) : null;
+  }
 
   function parseRelatorioDominio(raw) {
     const text = semAcento(String(raw || "")).replace(/\s+/g, " ");
@@ -81,36 +88,38 @@
 
     const i = text.toLowerCase().lastIndexOf("total geral");
     if (i < 0) throw new Error("Linha \"Total Geral\" não encontrada no relatório de " + nomeRel + ".");
-    const reValor = new RegExp(String.raw`\b(?:` + TIPOS_IMPOSTO + String.raw`)\s+` + MONEY, "g");
-    const totais = [...text.slice(i).matchAll(reValor)].map((m) => parseMoney(m[1]));
-    if (totais.length !== 1) {
+    const total = valorContabil(text.slice(i));
+    if (total == null) {
       throw new Error("Não foi possível identificar com segurança o valor do \"Total Geral\" no relatório de " + nomeRel + ".");
     }
-    const total = totais[0];
 
     // Acumuladores: cada um tem um único valor contábil; a soma deve bater com o Total Geral.
     const partes = text.slice(0, i).split(/Acumulador:\s*/i).slice(1);
     if (!partes.length) throw new Error("Nenhum acumulador encontrado no relatório de " + nomeRel + ".");
-    let soma = 0, devolucoes = 0;
+    let soma = 0, devolucoes = 0, remessas = 0;
     const avisos = [];
     for (const p of partes) {
-      const vals = [...p.matchAll(reValor)].map((m) => parseMoney(m[1]));
-      if (vals.length !== 1) throw new Error("Não foi possível ler um dos acumuladores do relatório de " + nomeRel + ".");
-      soma += vals[0];
+      const vc = valorContabil(p);
+      if (vc == null) throw new Error("Não foi possível ler um dos acumuladores do relatório de " + nomeRel + ".");
+      soma += vc;
       if (fonte !== "saidas") continue;
       const nm = p.match(/^(\d+)\s*-\s*(.+?)(?=\s\d{4}\b|\s\d{1,3}(?:\.\d{3})*,\d{2}|\s\d\s|$)/);
       const nome = nm ? nm[2].trim() : p.slice(0, 60);
-      if (/\bDEV/i.test(nome)) devolucoes += vals[0];
-      else if (!/VENDA/i.test(nome)) avisos.push("acumulador " + (nm ? nm[1] : "?") + " (" + nome + ") não é venda nem devolução e foi incluído");
+      // Fora do faturamento: devoluções e remessas/retornos. Os demais acumuladores contam (regra do
+      // escritório: inclui industrialização, bem recebido para conserto e "outras saídas").
+      if (/\bDEV/i.test(nome)) devolucoes += vc;
+      else if (/\b(REMESSA|RETORN)/i.test(nome) && !/^VENDA/i.test(nome)) remessas += vc;
+      else if (!/VENDA/i.test(nome)) avisos.push("acumulador " + (nm ? nm[1] : "?") + " (" + nome + ") não é venda e foi incluído no faturamento");
     }
     if (Math.abs(soma - total) > 0.005) {
       throw new Error("A soma dos acumuladores (" + fmtBRL(soma) + ") não bate com o Total Geral (" + fmtBRL(total) + ") no relatório de " + nomeRel + ".");
     }
     devolucoes = Math.round(devolucoes * 100) / 100;
-    const valor = Math.round((total - devolucoes) * 100) / 100;
-    if (valor < 0) throw new Error("O faturamento de " + nomeRel + " ficou negativo depois de descontar as devoluções.");
+    remessas = Math.round(remessas * 100) / 100;
+    const valor = Math.round((total - devolucoes - remessas) * 100) / 100;
+    if (valor < 0) throw new Error("O faturamento de " + nomeRel + " ficou negativo depois de descontar devoluções e remessas.");
 
-    return { cnpj: cnpjM[0], fonte, ano: parseInt(perM[3], 10), mes: parseInt(perM[2], 10), valor, bruto: total, devolucoes, avisos };
+    return { cnpj: cnpjM[0], fonte, ano: parseInt(perM[3], 10), mes: parseInt(perM[2], 10), valor, bruto: total, devolucoes, remessas, avisos };
   }
 
   // Descobre se o PDF é um DAS ou um relatório de faturamento. `tipo` diz qual.
@@ -247,6 +256,8 @@
           fatAplicado++;
           const dev = daFonte[0].dados.devolucoes || 0;
           if (dev > 0) obsFat.push({ k, texto: "Vendas de " + comp + ": devoluções de " + fmtBRL(dev) + " não entraram no faturamento." });
+          const rem = daFonte[0].dados.remessas || 0;
+          if (rem > 0) obsFat.push({ k, texto: "Vendas de " + comp + ": remessas/retornos de " + fmtBRL(rem) + " não entraram no faturamento." });
           for (const av of daFonte[0].dados.avisos || []) obsFat.push({ k, texto: "Vendas de " + comp + ": " + av + "." });
         }
       }

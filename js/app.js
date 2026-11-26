@@ -23,8 +23,8 @@
     try {
       let out = "";
       // O DAS tem 1 página; ler só as primeiras evita gastar tempo com PDFs longos enviados por engano.
-      // O relatório de faturamento pode ter mais páginas (o "Total Geral" fica na última).
-      for (let p = 1; p <= Math.min(pdf.numPages, 10); p++) {
+      // O relatório de faturamento pode ter muitas páginas (o "Total Geral" fica na última).
+      for (let p = 1; p <= Math.min(pdf.numPages, 200); p++) {
         const page = await pdf.getPage(p);
         const content = await page.getTextContent();
         out += content.items.map((i) => i.str).join(" ") + "\n";
@@ -35,13 +35,44 @@
     }
   }
 
-  async function lerArquivo(f) {
-    if (!/\.pdf$/i.test(f.name)) return { arquivo: f.name, erro: "Não é um arquivo PDF." };
+  // `nome` = nome do arquivo ou, se veio de uma pasta, o caminho dentro dela (ex.: "Fiscal/JUNIN/DAS.pdf").
+  async function lerArquivo(f, nome) {
+    if (!ehPdf(f)) return { arquivo: nome, erro: "Não é um arquivo PDF." };
     try {
-      return { arquivo: f.name, dados: CF.das.parseDocumento(await pdfToText(f)) };
+      return { arquivo: nome, dados: CF.das.parseDocumento(await pdfToText(f)) };
     } catch (err) {
-      return { arquivo: f.name, erro: err.message };
+      return { arquivo: nome, erro: err.message };
     }
+  }
+
+  const ehPdf = (f) => /\.pdf$/i.test(f.name);
+
+  // Arquivos escolhidos no seletor (soltos ou de uma pasta, que traz webkitRelativePath).
+  const daSelecao = (lista) => [...lista].map((file) => ({ file, nome: file.webkitRelativePath || file.name, daPasta: !!file.webkitRelativePath }));
+
+  // Percorre uma pasta arrastada, incluindo as subpastas. `readEntries` entrega em lotes: repete até vir vazio.
+  async function lerEntrada(entrada, saida, daPasta) {
+    if (entrada.isFile) {
+      const file = await new Promise((ok, falha) => entrada.file(ok, falha));
+      saida.push({ file, nome: daPasta ? entrada.fullPath.replace(/^\//, "") : file.name, daPasta });
+      return;
+    }
+    const leitor = entrada.createReader();
+    for (;;) {
+      const lote = await new Promise((ok, falha) => leitor.readEntries(ok, falha));
+      if (!lote.length) break;
+      for (const filha of lote) await lerEntrada(filha, saida, true);
+    }
+  }
+
+  // Arquivos e/ou pastas soltos na área de arraste.
+  async function doArraste(dt) {
+    // As entradas precisam ser obtidas já, antes de qualquer `await` (depois o navegador as descarta).
+    const entradas = [...(dt.items || [])].map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null)).filter(Boolean);
+    if (!entradas.length) return daSelecao(dt.files);
+    const saida = [];
+    for (const e of entradas) await lerEntrada(e, saida, false);
+    return saida;
   }
 
   function showErrors(msgs) {
@@ -74,7 +105,7 @@
       if (!linhas.has(k)) linhas.set(k, { cnpj: d.cnpj, ano: d.ano, mes: d.mes, empresa: "", das: [], saidas: [], servicos: [], dev: 0 });
       const l = linhas.get(k);
       if (d.tipo === "das") { l.empresa = d.empresa; l.das.push(d.valor); }
-      else if (d.fonte === "saidas") { l.saidas.push(d.valor); l.dev += d.devolucoes || 0; }
+      else if (d.fonte === "saidas") { l.saidas.push(d.valor); l.dev += (d.devolucoes || 0) + (d.remessas || 0); }
       else l.servicos.push(d.valor);
     }
     if (!linhas.size) { el.innerHTML = ""; return; }
@@ -90,19 +121,27 @@
       return `<tr><td>${esc(l.empresa || "—")}</td><td>${esc(l.cnpj)}</td><td>${CF.das.fmtComp(l)}</td>${cel(l.das)}${cel(l.saidas)}<td class="num">${l.dev ? brl(l.dev) : "—"}</td>${cel(l.servicos)}<td class="num">${total == null ? "—" : brl(Math.round(total * 100) / 100)}</td></tr>`;
     }).join("");
     el.innerHTML = `<h3>Conferência do que foi lido</h3>
-      <div class="scroll"><table class="das-result"><thead><tr><th>Empresa</th><th>CNPJ</th><th>Competência</th><th>DAS</th><th>Vendas (saídas)</th><th>Devoluções (fora do faturamento)</th><th>Serviços</th><th>Faturamento (vendas + serviços)</th></tr></thead><tbody>${corpo}</tbody></table></div>
+      <div class="scroll"><table class="das-result"><thead><tr><th>Empresa</th><th>CNPJ</th><th>Competência</th><th>DAS</th><th>Vendas (saídas)</th><th>Devoluções e remessas (fora do faturamento)</th><th>Serviços</th><th>Faturamento (vendas + serviços)</th></tr></thead><tbody>${corpo}</tbody></table></div>
       <p class="slot-status">O faturamento só vale para o mês que tiver DAS (enviado agora ou já guardado na memória). Mês sem relatório fica em branco.</p>`;
   }
 
-  async function adicionarArquivos(fileList) {
+  // `entradas` = [{ file, nome, daPasta }]. De dentro de pastas só os PDFs interessam: o resto é ignorado
+  // (com aviso da quantidade); um arquivo solto que não é PDF continua aparecendo como problema.
+  async function adicionarArquivos(entradas) {
     if (lendo) return;
-    const novos = [...fileList].filter((f) => {
-      const chave = f.name + "|" + f.size + "|" + f.lastModified;
+    const outros = entradas.filter((e) => e.daPasta && !ehPdf(e.file)).length;
+    const novos = entradas.filter((e) => {
+      if (e.daPasta && !ehPdf(e.file)) return false;
+      const chave = e.nome + "|" + e.file.size + "|" + e.file.lastModified;
       if (vistos.has(chave)) return false;
       vistos.add(chave);
       return true;
     });
-    if (!novos.length) return;
+    $("folder-note").textContent = outros ? `${outros} arquivo(s) da pasta que não são PDF foram ignorados.` : "";
+    if (!novos.length) {
+      if (entradas.length && !entradas.some((e) => ehPdf(e.file))) showErrors(["Nenhum PDF encontrado no que foi enviado."]);
+      return;
+    }
     showErrors([]);
     lendo = true;
     $("btn-analisar").disabled = true;
@@ -116,7 +155,7 @@
     const trabalhador = async () => {
       while (proximo < novos.length) {
         const n = proximo++;
-        lidos[n] = await lerArquivo(novos[n]);
+        lidos[n] = await lerArquivo(novos[n].file, novos[n].nome);
         concluidos++;
         $("progress-text").textContent = `Lendo ${concluidos} de ${novos.length}…`;
         $("progress-bar").style.width = Math.round((concluidos / novos.length) * 100) + "%";
@@ -137,6 +176,8 @@
     vistos.clear();
     analise = null;
     $("input-files").value = "";
+    $("input-folder").value = "";
+    $("folder-note").textContent = "";
     $("progress-area").classList.add("hidden");
     showErrors([]);
     renderLista();
@@ -306,10 +347,22 @@
   document.addEventListener("DOMContentLoaded", () => {
     const input = $("input-files");
     const drop = $("drop");
-    input.addEventListener("change", () => { adicionarArquivos(input.files); input.value = ""; });
+    const pasta = $("input-folder");
+    input.addEventListener("change", () => { adicionarArquivos(daSelecao(input.files)); input.value = ""; });
+    pasta.addEventListener("change", () => { adicionarArquivos(daSelecao(pasta.files)); pasta.value = ""; });
+    $("btn-pasta").addEventListener("click", () => pasta.click());
     drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
     drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); adicionarArquivos(e.dataTransfer.files); });
+    drop.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      drop.classList.remove("over");
+      try {
+        adicionarArquivos(await doArraste(e.dataTransfer));
+      } catch (err) {
+        console.error("[pasta]", err);
+        showErrors(["Não foi possível ler a pasta arrastada. Tente o botão \"Selecionar pasta\"."]);
+      }
+    });
     $("btn-analisar").addEventListener("click", analisar);
     $("btn-limpar").addEventListener("click", limpar);
     $("btn-baixar").addEventListener("click", baixar);
