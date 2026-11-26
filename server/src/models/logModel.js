@@ -1,19 +1,14 @@
-// Acesso à tabela `logs`. Nunca gravar senha, hash ou chave completa aqui — ver
-// server/src/utils/logger.js, que é o único ponto de escrita usado pelo resto do backend.
+// Acesso à tabela `logs`.
 "use strict";
 
 const db = require("../db/database");
 
-function insert({ eventType, username, detail }) {
-  db.prepare("INSERT INTO logs (event_type, username, detail) VALUES (?, ?, ?)").run(
-    eventType,
-    username || null,
-    detail || null
-  );
+function insert({ eventType, detail }) {
+  db.prepare("INSERT INTO logs (event_type, detail) VALUES (?, ?)").run(eventType, detail || null);
 }
 
 function listRecent(limit = 200) {
-  return db.prepare("SELECT * FROM logs ORDER BY created_at DESC LIMIT ?").all(limit);
+  return db.prepare("SELECT id, event_type, detail, created_at FROM logs ORDER BY created_at DESC LIMIT ?").all(limit);
 }
 
 function countByEventType(eventType) {

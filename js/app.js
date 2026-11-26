@@ -196,7 +196,6 @@
     let memoria;
     try {
       const res = await fetch("/api/memoria", { credentials: "same-origin" });
-      if (res.status === 401) { window.location.href = "/login"; return; }
       if (!res.ok) throw new Error("HTTP " + res.status);
       memoria = await res.json();
     } catch (err) {

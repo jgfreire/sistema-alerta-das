@@ -1,5 +1,4 @@
-// Memória do Alerta DAS. Leitura e gravação para qualquer usuário logado (é o que a tela usa em
-// cada análise); excluir da memória é só do administrador (ver adminRoutes).
+// Memória do Alerta DAS: leitura e gravação usadas pela tela em cada análise (excluir: ver adminRoutes).
 "use strict";
 
 const express = require("express");
@@ -38,8 +37,8 @@ router.put("/", (req, res) => {
   if (!Array.isArray(entradas) || entradas.length > 5000 || !entradas.every(entradaValida)) {
     return res.status(400).json({ error: "Dados da memória inválidos." });
   }
-  memoriaModel.upsertMany(entradas, req.session.user.username);
-  logEvent("MEMORIA_ATUALIZADA", { username: req.session.user.username, detail: `${entradas.length} cliente(s)` });
+  memoriaModel.upsertMany(entradas);
+  logEvent("MEMORIA_ATUALIZADA", { detail: `${entradas.length} cliente(s)` });
   res.json({ ok: true, total: entradas.length });
 });
 

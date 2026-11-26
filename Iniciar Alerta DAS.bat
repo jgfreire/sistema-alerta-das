@@ -17,15 +17,9 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist "%PROJECT_DIR%server\.env" (
-  echo Falta o arquivo server\.env. Copie o server\.env do computador de origem para esta pasta ^(ele nao vai pelo GitHub^).
-  pause
-  exit /b 1
-)
-
 rem A porta e a do proprio servidor (PORT no server\.env); o .bat so le, nao define nem altera nada.
 set "PORT=3000"
-for /f "usebackq tokens=2 delims==" %%a in (`findstr /B /C:"PORT=" "%PROJECT_DIR%server\.env"`) do set "PORT=%%a"
+if exist "%PROJECT_DIR%server\.env" for /f "usebackq tokens=2 delims==" %%a in (`findstr /B /C:"PORT=" "%PROJECT_DIR%server\.env"`) do set "PORT=%%a"
 set "URL=http://localhost:%PORT%"
 
 if not exist "%PROJECT_DIR%server\node_modules" (

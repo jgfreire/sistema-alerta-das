@@ -50,21 +50,6 @@
   padding: 20px;
 }
 
-.inline-form {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-.inline-form input,
-.inline-form select {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 13.5px;
-  font-family: inherit;
-}
-
 .admin-table-wrap { overflow-x: auto; }
 
 table.admin-table {
@@ -79,19 +64,6 @@ table.admin-table th, table.admin-table td {
   text-align: left;
 }
 table.admin-table th { background: var(--accent-soft); }
-
-.status-pill {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.status-pill.active { background: #e8f5ec; color: #1a7a3c; }
-.status-pill.blocked { background: #fbeceb; color: #b3261e; }
-
-.row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.row-actions .btn { padding: 4px 8px; font-size: 12px; }
 
 .kv-list { font-size: 13.5px; }
 .kv-list dt { font-weight: 600; margin-top: 10px; }

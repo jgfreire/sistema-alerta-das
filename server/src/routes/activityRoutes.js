@@ -15,7 +15,7 @@ router.post("/log", (req, res) => {
   if (!ALLOWED_EVENTS.has(event)) {
     return res.status(400).json({ error: "Evento inválido." });
   }
-  logEvent(event, { username: req.session.user.username });
+  logEvent(event);
   res.json({ ok: true });
 });
 

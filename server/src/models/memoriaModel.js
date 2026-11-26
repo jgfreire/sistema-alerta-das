@@ -15,8 +15,7 @@ function toEntry(r) {
     empresa: r.empresa,
     atual: mes(r.atual_ano, r.atual_mes, r.atual_valor, r.atual_fat_servicos, r.atual_fat_saidas),
     anterior: r.anterior_ano == null ? null : mes(r.anterior_ano, r.anterior_mes, r.anterior_valor, r.anterior_fat_servicos, r.anterior_fat_saidas),
-    atualizadoEm: r.atualizado_em,
-    atualizadoPor: r.atualizado_por
+    atualizadoEm: r.atualizado_em
   };
 }
 
@@ -27,23 +26,22 @@ function listAll() {
 }
 
 // Grava vários clientes de uma vez, tudo ou nada (transação).
-function upsertMany(entries, username) {
+function upsertMany(entries) {
   const stmt = db.prepare(`
-    INSERT INTO das_memoria (cnpj, empresa, atual_ano, atual_mes, atual_valor, atual_fat_servicos, atual_fat_saidas, anterior_ano, anterior_mes, anterior_valor, anterior_fat_servicos, anterior_fat_saidas, atualizado_em, atualizado_por)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?)
+    INSERT INTO das_memoria (cnpj, empresa, atual_ano, atual_mes, atual_valor, atual_fat_servicos, atual_fat_saidas, anterior_ano, anterior_mes, anterior_valor, anterior_fat_servicos, anterior_fat_saidas, atualizado_em)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(cnpj) DO UPDATE SET
       empresa=excluded.empresa,
       atual_ano=excluded.atual_ano, atual_mes=excluded.atual_mes, atual_valor=excluded.atual_valor, atual_fat_servicos=excluded.atual_fat_servicos, atual_fat_saidas=excluded.atual_fat_saidas,
       anterior_ano=excluded.anterior_ano, anterior_mes=excluded.anterior_mes, anterior_valor=excluded.anterior_valor,
       anterior_fat_servicos=excluded.anterior_fat_servicos, anterior_fat_saidas=excluded.anterior_fat_saidas,
-      atualizado_em=excluded.atualizado_em, atualizado_por=excluded.atualizado_por`);
+      atualizado_em=excluded.atualizado_em`);
   db.exec("BEGIN");
   try {
     for (const e of entries) {
       stmt.run(e.cnpj, e.empresa, e.atual.ano, e.atual.mes, e.atual.valor, nul(e.atual.fatServicos), nul(e.atual.fatSaidas),
         e.anterior ? e.anterior.ano : null, e.anterior ? e.anterior.mes : null, e.anterior ? e.anterior.valor : null,
-        e.anterior ? nul(e.anterior.fatServicos) : null, e.anterior ? nul(e.anterior.fatSaidas) : null,
-        username || null);
+        e.anterior ? nul(e.anterior.fatServicos) : null, e.anterior ? nul(e.anterior.fatSaidas) : null);
     }
     db.exec("COMMIT");
   } catch (err) {
